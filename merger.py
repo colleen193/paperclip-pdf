@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
+from pypdf.errors import PdfReadError
 
 
 def merge_pdfs(input_files, output_file):
@@ -25,10 +26,21 @@ def merge_pdfs(input_files, output_file):
 
     writer = PdfWriter()
 
-    for file in input_files:
-        writer.append(file)
+    try:
+        for file in input_files:
+            try:
+                reader = PdfReader(file)
 
-    with open(output_file, "wb") as output:
-        writer.write(output)
+                if reader.is_encrypted:
+                    raise ValueError(f"Encrypted PDF not supported: {file}")
 
-    writer.close()
+                writer.append(reader)
+
+            except PdfReadError as error:
+                raise ValueError(f"Invalid or corrupted PDF: {file}") from error
+
+        with open(output_file, "wb") as output:
+            writer.write(output)
+
+    finally:
+        writer.close()
