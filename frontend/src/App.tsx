@@ -1,75 +1,110 @@
-import { useState } from 'react'
-import { loadPyodide } from 'pyodide'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 function App() {
-  const [message, setMessage] = useState('')
+  const [files, setFiles] = useState<File[]>([])
   const [loading, setLoading] = useState(false)
+  const [message, setMessage] = useState('')
+  const [downloadURL, setDownloadURL] = useState('')
 
-  async function testMerger() {
+  const workerRef = useRef<Worker | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    return () => {
+      if (downloadURL) {
+        URL.revokeObjectURL(downloadURL)
+      }
+    }
+  }, [downloadURL])
+
+  useEffect(() => {
+    return () => {
+      workerRef.current?.terminate()
+    }
+  }, [])
+
+  function handleFileSelection(
+    event: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const selectedFiles = Array.from(event.target.files ?? [])
+
+    setFiles((previousFiles) => [...previousFiles, ...selectedFiles])
+
+    setMessage('')
+    setDownloadURL('')
+
+    event.target.value = ''
+  }
+
+  function mergeFiles() {
+    if (files.length < 2) {
+      setMessage('Please select at least two PDF files.')
+      return
+    }
+
     setLoading(true)
-    setMessage('Loading Python...')
+    setMessage('Merging your documents...')
+    setDownloadURL('')
 
-    try {
-      const pyodide = await loadPyodide({
-        indexURL: new URL(
-          `${import.meta.env.BASE_URL}pyodide/`,
-          window.location.origin
-        ).href,
-      })
+    const worker = new Worker(
+      new URL('./workers/pdfWorker.ts', import.meta.url),
+      { type: 'module' }
+    )
 
-      setMessage('Loading PDF tools...')
+    workerRef.current = worker
 
-      const response = await fetch(
-        `${import.meta.env.BASE_URL}python.zip`
-      )
+    worker.onmessage = (event) => {
+      const result = event.data
 
-      if (!response.ok) {
-        throw new Error('Unable to load Python package.')
+      if (result.success) {
+        const blob = new Blob([result.data], {
+          type: 'application/pdf',
+        })
+
+        const url = URL.createObjectURL(blob)
+
+        setDownloadURL(url)
+        setMessage('Your PDF is ready.')
+      } else {
+        setMessage(result.error)
       }
 
-      const archive = await response.arrayBuffer()
-
-      pyodide.unpackArchive(archive, 'zip')
-
-      setMessage('Testing PDF merger...')
-
-      const result = pyodide.runPython(`
-from io import BytesIO
-from pypdf import PdfReader, PdfWriter
-from merger import merge_pdf_bytes
-
-def create_test_pdf(num_pages):
-    writer = PdfWriter()
-
-    for _ in range(num_pages):
-        writer.add_blank_page(width=612, height=792)
-
-    output = BytesIO()
-    writer.write(output)
-    writer.close()
-
-    return output.getvalue()
-
-first = create_test_pdf(2)
-second = create_test_pdf(3)
-
-merged = merge_pdf_bytes([first, second])
-reader = PdfReader(BytesIO(merged))
-
-page_count = len(reader.pages)
-
-assert page_count == 5
-
-f"Success! Merged PDF contains {page_count} pages."
-      `)
-
-      setMessage(result)
-    } catch (error) {
-      console.error(error)
-      setMessage('Unable to complete PDF merge.')
-    } finally {
       setLoading(false)
+      worker.terminate()
+      workerRef.current = null
+    }
+
+    worker.onerror = () => {
+      setMessage('Something went wrong. Please try again.')
+      setLoading(false)
+      worker.terminate()
+      workerRef.current = null
+    }
+
+    worker.postMessage(files)
+  }
+
+  function removeFile(index: number) {
+  setFiles((previousFiles) =>
+    previousFiles.filter((_, i) => i !== index)
+  )
+
+  setMessage('')
+  setDownloadURL('')
+}
+
+  function clearFiles() {
+    workerRef.current?.terminate()
+    workerRef.current = null
+
+    setFiles([])
+    setDownloadURL('')
+    setMessage('')
+    setLoading(false)
+
+    if (inputRef.current) {
+      inputRef.current.value = ''
     }
   }
 
@@ -77,11 +112,54 @@ f"Success! Merged PDF contains {page_count} pages."
     <main>
       <h1>PaperClip PDF</h1>
 
-      <button onClick={testMerger} disabled={loading}>
-        {loading ? 'Processing...' : 'Test PDF Merger'}
+      <h2>Merge PDF</h2>
+
+      <p>Combine multiple PDF files into one document.</p>
+
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        multiple
+        disabled={loading}
+        onChange={handleFileSelection}
+      />
+
+      {files.length > 0 && (
+      <ul>
+        {files.map((file, index) => (
+          <li key={index}>
+            {file.name}
+
+            <button
+              onClick={() => removeFile(index)}
+              disabled={loading}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      )}
+
+      <button
+        onClick={mergeFiles}
+        disabled={loading || files.length < 2}
+      >
+        {loading ? 'Merging...' : 'Merge PDF'}
+      </button>
+
+      <button onClick={clearFiles}>
+        Clear files
       </button>
 
       <p role="status">{message}</p>
+
+      {downloadURL && (
+        <a href={downloadURL} download="merged.pdf">
+          Download PDF
+        </a>
+      )}
     </main>
   )
 }
