@@ -25,3 +25,6 @@ dist/
 # Local test documents
 sample_pdfs/
 output/
+
+# Generated browser Python package
+frontend/public/python.zip
